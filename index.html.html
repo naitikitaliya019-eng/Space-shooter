@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Space Shooter Ultimate 2.0</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#030611;color:#fff;font-family:Arial,sans-serif;touch-action:none}
+canvas{display:block;width:100vw;height:100vh}
+#hud{position:fixed;top:10px;left:10px;right:10px;display:none;justify-content:space-between;gap:8px;pointer-events:none;z-index:2}
+.hudbox{background:#101b32dd;border:1px solid #2878a8;border-radius:10px;padding:8px 11px;font-size:13px;font-weight:bold;text-shadow:0 0 8px #00d9ff}
+#screen{position:fixed;inset:0;z-index:4;background:#030611dd;display:flex;align-items:center;justify-content:center;padding:14px;overflow:auto}
+.panel{width:min(540px,100%);max-height:96vh;overflow:auto;background:linear-gradient(145deg,#101d3bee,#071126f5);border:1px solid #246b9b;border-radius:20px;padding:20px;text-align:center;box-shadow:0 0 35px #0066aa55}
+h1{font-size:clamp(27px,7vw,42px);margin:5px 0;color:#65e5ff;text-shadow:0 0 18px #00aaff}h2{color:#65e5ff;margin:9px 0}
+p{color:#c5d8ee;line-height:1.45}.small{font-size:12px;color:#9db8d1}
+button{border:1px solid #3ca9d7;background:linear-gradient(135deg,#123d68,#126d91);color:white;border-radius:12px;padding:11px 14px;font-size:14px;font-weight:bold;margin:4px;cursor:pointer}
+button:active{transform:scale(.97)}button:disabled{opacity:.35;cursor:not-allowed}
+.primary{background:linear-gradient(135deg,#007cbb,#00b9ce);font-size:17px;padding:14px 26px}.secondary{background:#202d48}.danger{background:#762d48;border-color:#c45a7a}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.item{background:#101f3b;border:1px solid #29496d;border-radius:12px;padding:10px;text-align:center;min-width:0}
+.item strong{color:#6de4ff}.bar{height:9px;background:#25334d;border-radius:20px;overflow:hidden;margin:7px 0}.bar span{display:block;height:100%;background:linear-gradient(90deg,#00aaff,#6bffe0)}
+#gameButtons{position:fixed;bottom:12px;left:0;right:0;display:none;justify-content:center;z-index:3;pointer-events:none}
+#gameButtons button{pointer-events:auto}#toast{position:fixed;top:22%;left:50%;transform:translateX(-50%);background:#102c48;border:1px solid #56dfff;border-radius:12px;padding:12px 18px;display:none;text-align:center;z-index:8}
+input[type=color]{width:60px;height:40px;border:0;background:none}
+@media(min-width:700px){.panel{padding:26px}.grid{gap:10px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+ <div class="hudbox">LEVEL <span id="hLevel">1</span><br>SCORE <span id="hScore">0</span></div>
+ <div class="hudbox">COINS 🪙 <span id="hCoins">0</span><br>HP <span id="hHp">100</span></div>
+</div>
+<div id="screen"><div class="panel" id="panel"></div></div>
+<div id="toast"></div>
+<div id="gameButtons"><button class="secondary" onclick="pauseGame()">Ⅱ PAUSE</button></div>
+
+<script>
+"use strict";
+
+/* SPACE SHOOTER ULTIMATE 2.0
+   Reward buttons below are DEMO ONLY. Real AdMob requires Android SDK integration.
+*/
+const DEFAULT_SAVE={
+ level:1,coins:0,highScore:0,unlocked:[0],selected:0,color:"#42d9ff",
+ weapon:1,speed:1,shield:1,lastDaily:"",dailyStreak:0
+};
+let save;
+try{save={...DEFAULT_SAVE,...JSON.parse(localStorage.getItem("spaceShooterSave")||"{}")};}
+catch(e){save={...DEFAULT_SAVE};}
+if(!Array.isArray(save.unlocked))save.unlocked=[0];
+if(!save.unlocked.includes(0))save.unlocked.push(0);
+save.level=Math.max(1,Math.min(200,Number(save.level)||1));
+save.coins=Math.max(0,Number(save.coins)||0);
+save.selected=Math.max(0,Math.min(10,Number(save.selected)||0));
+function persist(){localStorage.setItem("spaceShooterSave",JSON.stringify(save));}
+
+const ships=[
+ {name:"Rookie",cost:0,level:1,hp:100,speed:1,damage:1,desc:"Starter fighter"},
+ {name:"Falcon",cost:250,level:3,hp:110,speed:1.2,damage:1.1,desc:"Fast interceptor"},
+ {name:"Phantom",cost:500,level:6,hp:120,speed:1.1,damage:1.4,desc:"Stealth fighter"},
+ {name:"Titan",cost:900,level:10,hp:180,speed:.8,damage:1.7,desc:"Heavy armour"},
+ {name:"Nova",cost:1400,level:15,hp:130,speed:1.3,damage:2,desc:"Energy fighter"},
+ {name:"Dragon",cost:2200,level:25,hp:160,speed:1.2,damage:2.4,desc:"Dragon class"},
+ {name:"Vortex",cost:3500,level:40,hp:170,speed:1.4,damage:2.8,desc:"Vortex engine"},
+ {name:"Galaxy",cost:5000,level:60,hp:200,speed:1.3,damage:3.2,desc:"Galaxy guardian"},
+ {name:"Destroyer",cost:8000,level:85,hp:250,speed:1.1,damage:4,desc:"Ultimate destroyer"},
+ {name:"Cosmic X",cost:15000,level:120,hp:300,speed:1.5,damage:5,desc:"Legendary ship"},
+ {name:"Infinity",cost:25000,level:160,hp:350,speed:1.6,damage:6,desc:"Infinity class"}
+];
+const canvas=document.getElementById("game"),ctx=canvas.getContext("2d");
+const panel=document.getElementById("panel");
+let W=innerWidth,H=innerHeight,dpr=1,stars=[];
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;canvas.style.width=W+"px";canvas.style.height=H+"px";ctx.setTransform(dpr,0,0,dpr,0,0);makeStars();}
+addEventListener("resize",resize);
+function makeStars(){stars=Array.from({length:150},()=>({x:Math.random()*W,y:Math.random()*H,r:Math.random()*1.7+.3,v:Math.random()*1.5+.3}));}
+resize();
+
+let mode="menu",player=null,bullets=[],enemies=[],particles=[],powerups=[],boss=null;
+let score=0,kills=0,levelGoal=0,lastShot=0,lastSpawn=0,lastTime=0,gameClock=0,shake=0,levelCoins=0;
+let targetX=W/2,targetY=H*.78,pointerDown=false,toastTimer=null,reviveUsed=false;
+function toast(s){const t=document.getElementById("toast");t.textContent=s;t.style.display="block";clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display="none",1900);}
+function showScreen(html){document.getElementById("screen").style.display="flex";panel.innerHTML=html;}
+function hideScreen(){document.getElementById("screen").style.display="none";}
+function updateHud(){document.getElementById("hLevel").textContent=save.level;document.getElementById("hScore").textContent=score;document.getElementById("hCoins").textContent=save.coins;document.getElementById("hHp").textContent=Math.max(0,Math.ceil(player?.hp||0));}
+function setGameUI(on){document.getElementById("hud").style.display=on?"flex":"none";document.getElementById("gameButtons").style.display=on?"flex":"none";}
+
+function mainMenu(){
+ mode="menu";setGameUI(false);
+ showScreen(`<h1>SPACE SHOOTER</h1><p>ULTIMATE EDITION · 200 LEVEL CAMPAIGN</p>
+ <div class="item"><div style="font-size:38px;color:${save.color}">▲</div><strong>${ships[save.selected].name}</strong><br><span class="small">Your current spaceship</span></div>
+ <h2>LEVEL ${save.level} / 200</h2><div class="bar"><span style="width:${save.level/200*100}%"></span></div>
+ <p>🪙 ${save.coins} Coins &nbsp; 🏆 Best: ${save.highScore}</p>
+ <button class="primary" onclick="startGame()">▶ PLAY</button>
+ <div class="grid">
+ <button onclick="shipShop()">🚀 SHIPS</button><button onclick="customize()">🎨 CUSTOMIZE</button>
+ <button onclick="upgrades()">⚡ UPGRADES</button><button onclick="levelMenu()">🌌 LEVELS</button>
+ <button onclick="dailyReward()">🎁 DAILY REWARD</button><button onclick="watchCoinsAdDemo()">🎬 WATCH AD · +100 COINS</button>
+ </div><p class="small">Drag your finger to move · Auto Fire enabled</p>
+ <p class="small">Ad buttons are demo rewards until real AdMob is integrated.</p>`);
+}
+function howToPlay(){showScreen(`<h2>HOW TO PLAY</h2><p>• Drag your finger to move your ship.<br>• Your ship fires automatically.<br>• Defeat enemies to earn coins.<br>• A boss appears every 10 levels.<br>• Avoid enemy bullets.</p><button onclick="mainMenu()">BACK</button>`);}
+function levelMenu(){
+ let html=`<h2>LEVEL SELECT</h2><p>Unlocked: 1 – ${save.level}</p><div class="grid">`;
+ for(let i=1;i<=200;i++)html+=`<button ${i>save.level?"disabled":""} onclick="selectLevel(${i})">${i>save.level?"🔒":"🌌"} ${i}</button>`;
+ html+=`</div><button onclick="mainMenu()">BACK</button>`;showScreen(html);
+}
+function selectLevel(n){if(n<=save.level){save.level=n;persist();mainMenu();}}
+function shipShop(){
+ let html=`<h2>🚀 SPACESHIP HANGAR</h2><p>Coins: 🪙 ${save.coins}</p><div class="grid">`;
+ ships.forEach((s,i)=>{let owned=save.unlocked.includes(i);
+ html+=`<div class="item"><div style="font-size:34px;color:${i===save.selected?save.color:"#55cfff"}">▲</div><strong>${s.name}</strong><br><span class="small">${s.desc}</span><br><span class="small">HP ${s.hp} · Speed ${s.speed} · Damage ${s.damage}</span><br>
+ ${owned?`<button onclick="selectShip(${i})">${save.selected===i?"SELECTED":"USE SHIP"}</button>`:`<p class="small">Unlock at Level ${s.level}</p><button ${save.level<s.level||save.coins<s.cost?"disabled":""} onclick="buyShip(${i})">🪙 ${s.cost}</button>`}</div>`;});
+ html+=`</div><button onclick="mainMenu()">BACK</button>`;showScreen(html);
+}
+function selectShip(i){if(save.unlocked.includes(i)){save.selected=i;persist();shipShop();}}
+function buyShip(i){let s=ships[i];if(save.level<s.level||save.coins<s.cost||save.unlocked.includes(i))return;save.coins-=s.cost;save.unlocked.push(i);save.selected=i;persist();toast(s.name+" unlocked!");shipShop();}
+function customize(){showScreen(`<h2>🎨 CUSTOMIZE SHIP</h2><div class="item"><div style="font-size:65px;color:${save.color}">▲</div><strong>${ships[save.selected].name}</strong></div><p>Choose Ship Colour</p><input type="color" id="shipColor" value="${save.color}"><p class="small">Your selected colour is saved.</p><button onclick="saveColor()">SAVE COLOR</button><button onclick="mainMenu()">BACK</button>`);}
+function saveColor(){save.color=document.getElementById("shipColor").value;persist();toast("Ship colour saved!");customize();}
+function upgrades(){
+ const opts=[{key:"weapon",name:"Weapon Damage",base:150,desc:"Bullets deal more damage"},{key:"speed",name:"Ship Speed",base:120,desc:"Move faster"},{key:"shield",name:"Shield",base:130,desc:"Increase starting health"}];
+ let html=`<h2>⚡ UPGRADES</h2><p>Coins: 🪙 ${save.coins}</p><div class="grid">`;
+ opts.forEach(o=>{let lv=save[o.key],cost=o.base*lv;html+=`<div class="item"><strong>${o.name}</strong><p class="small">${o.desc}</p><p>Level ${lv}/10</p><button ${save.coins<cost||lv>=10?"disabled":""} onclick="buyUpgrade('${o.key}',${cost})">Upgrade · 🪙 ${cost}</button></div>`;});
+ html+=`</div><button onclick="mainMenu()">BACK</button>`;showScreen(html);
+}
+function buyUpgrade(key,cost){if(save.coins<cost||save[key]>=10)return;save.coins-=cost;save[key]++;persist();upgrades();}
+function dailyReward(){
+ const today=new Date().toISOString().slice(0,10);
+ if(save.lastDaily===today){showScreen(`<h2>🎁 DAILY REWARD</h2><p>You have already claimed today's reward.</p><button onclick="mainMenu()">BACK</button>`);return;}
+ save.dailyStreak=(save.dailyStreak||0)+1;const reward=100+Math.min(save.dailyStreak,7)*50;save.coins+=reward;save.lastDaily=today;persist();
+ showScreen(`<h2>🎉 DAILY REWARD!</h2><p>You received ${reward} coins!</p><p>Streak: ${save.dailyStreak} days</p><button onclick="mainMenu()">CLAIMED</button>`);
+}
+
+function startGame(preserveRevive=false){
+ score=0;kills=0;levelCoins=0;gameClock=0;lastShot=0;lastSpawn=0;if(!preserveRevive)reviveUsed=false;
+ bullets=[];enemies=[];particles=[];powerups=[];boss=null;
+ const ship=ships[save.selected],maxHp=Math.min(400,ship.hp+(save.shield-1)*20);
+ player={x:W/2,y:H*.78,r:17,hp:maxHp,maxHp,speed:4.8*ship.speed*(1+(save.speed-1)*.08),damage:ship.damage*(1+(save.weapon-1)*.18),inv:0};
+ targetX=player.x;targetY=player.y;
+ levelGoal=12+save.level*2;
+ mode="playing";hideScreen();setGameUI(true);updateHud();lastTime=performance.now();requestAnimationFrame(loop);
+}
+function pauseGame(){if(mode!=="playing")return;mode="paused";showScreen(`<h2>⏸ PAUSED</h2><p>Level ${save.level}</p><button class="primary" onclick="resumeGame()">RESUME</button><button onclick="mainMenu()">MAIN MENU</button>`);}
+function resumeGame(){mode="playing";hideScreen();lastTime=performance.now();requestAnimationFrame(loop);}
+function continueAfterWin(){if(save.level>200){showScreen(`<h1>🏆 CHAMPION!</h1><p>You have completed all 200 levels!</p><button onclick="mainMenu()">MAIN MENU</button>`);}else startGame();}
+
+canvas.addEventListener("pointerdown",e=>{pointerDown=true;movePointer(e);});
+canvas.addEventListener("pointermove",e=>{if(pointerDown)movePointer(e);});
+addEventListener("pointerup",()=>pointerDown=false);
+function movePointer(e){if(!player||mode!=="playing")return;const r=canvas.getBoundingClientRect();targetX=e.clientX-r.left;targetY=e.clientY-r.top;}
+addEventListener("keydown",e=>{if(!player||mode!=="playing")return;let step=45;if(e.key==="ArrowLeft"||e.key.toLowerCase()==="a")targetX-=step;if(e.key==="ArrowRight"||e.key.toLowerCase()==="d")targetX+=step;if(e.key==="ArrowUp"||e.key.toLowerCase()==="w")targetY-=step;if(e.key==="ArrowDown"||e.key.toLowerCase()==="s")targetY+=step;});
+
+function drawBackground(dt=16){
+ ctx.fillStyle="#030611";ctx.fillRect(0,0,W,H);
+ const g=ctx.createRadialGradient(W*.5,H*.4,10,W*.5,H*.4,W*.8);g.addColorStop(0,"#111d48");g.addColorStop(1,"#030611");ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ stars.forEach(s=>{s.y+=s.v*dt*.003;if(s.y>H){s.y=0;s.x=Math.random()*W;}ctx.fillStyle="rgba(160,220,255,"+(.3+s.r/3)+")";ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,Math.PI*2);ctx.fill();});
+}
+function drawShip(x,y,color,size=1){ctx.save();ctx.translate(x,y);ctx.scale(size,size);ctx.shadowBlur=18;ctx.shadowColor=color;ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(0,-24);ctx.lineTo(17,17);ctx.lineTo(0,10);ctx.lineTo(-17,17);ctx.closePath();ctx.fill();ctx.fillStyle="#e6fbff";ctx.beginPath();ctx.ellipse(0,-5,5,10,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#ff9d3d";ctx.beginPath();ctx.moveTo(-6,15);ctx.lineTo(0,29+Math.random()*4);ctx.lineTo(6,15);ctx.fill();ctx.restore();}
+function drawEnemy(e){ctx.save();ctx.translate(e.x,e.y);ctx.shadowBlur=14;ctx.shadowColor=e.color;ctx.fillStyle=e.color;ctx.beginPath();ctx.moveTo(0,18);ctx.lineTo(20,-12);ctx.lineTo(0,-5);ctx.lineTo(-20,-12);ctx.closePath();ctx.fill();ctx.fillStyle="#fff";ctx.fillRect(-4,-5,8,5);ctx.restore();}
+function drawBoss(){if(!boss)return;ctx.save();ctx.translate(boss.x,boss.y);ctx.shadowBlur=25;ctx.shadowColor="#ff245d";ctx.fillStyle="#a51c55";ctx.beginPath();ctx.moveTo(0,35);ctx.lineTo(75,-15);ctx.lineTo(35,-30);ctx.lineTo(0,-18);ctx.lineTo(-35,-30);ctx.lineTo(-75,-15);ctx.closePath();ctx.fill();ctx.fillStyle="#ffb3d1";ctx.fillRect(-8,-18,16,10);ctx.restore();ctx.fillStyle="#333";ctx.fillRect(W/2-100,18,200,9);ctx.fillStyle="#ff286a";ctx.fillRect(W/2-100,18,200*Math.max(0,boss.hp/boss.maxHp),9);ctx.fillStyle="white";ctx.font="12px Arial";ctx.textAlign="center";ctx.fillText("BOSS",W/2,14);}
+function burst(x,y,color){for(let i=0;i<12;i++){let a=Math.random()*Math.PI*2,v=Math.random()*3+1;particles.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:35,color});}}
+function spawnEnemy(){let hp=1+Math.floor(save.level/8);enemies.push({x:30+Math.random()*(W-60),y:-30,hp,maxHp:hp,speed:1.1+Math.random()*1.1+save.level*.012,r:15+Math.min(8,save.level*.04),color:["#ff426d","#ff9d45","#a56bff","#48e0c0"][Math.floor(Math.random()*4)],shot:Math.random()*150+80});}
+function spawnBoss(){boss={x:W/2,y:100,hp:100+save.level*22,maxHp:100+save.level*22,dir:1,shot:0};toast("⚠ BOSS INCOMING!");}
+function shoot(){let gap=Math.max(95,260-save.weapon*12);if(gameClock-lastShot<gap)return;lastShot=gameClock;let damage=player.damage;bullets.push({x:player.x,y:player.y-22,vy:-9,damage,r:4,enemy:false});if(save.weapon>=4){bullets.push({x:player.x-13,y:player.y-12,vy:-8,damage:damage*.7,r:3,enemy:false},{x:player.x+13,y:player.y-12,vy:-8,damage:damage*.7,r:3,enemy:false});}}
+function bossShoot(){if(!boss)return;boss.shot++;if(boss.shot>55){boss.shot=0;for(let i=-1;i<=1;i++)bullets.push({x:boss.x+i*25,y:boss.y+25,vy:4+save.level*.012,vx:i*1.4,damage:12,r:6,enemy:true});}}
+
+function loop(now){if(mode!=="playing")return;let dt=Math.min(32,now-lastTime||16);lastTime=now;update(dt);draw(dt);if(mode==="playing")requestAnimationFrame(loop);}
+function update(dt){
+ const f=dt/16.67;player.x+=(targetX-player.x)*Math.min(1,.18*f);player.y+=(targetY-player.y)*Math.min(1,.18*f);
+ player.x=Math.max(22,Math.min(W-22,player.x));player.y=Math.max(45,Math.min(H-35,player.y));if(player.inv>0)player.inv-=f;shoot();
+ const spawnGap=Math.max(300,1150-save.level*4);
+ if(save.level%10!==0&&kills<levelGoal&&gameClock-lastSpawn>spawnGap){lastSpawn=gameClock;spawnEnemy();}
+ if(save.level%10===0&&!boss&&kills<levelGoal&&gameClock-lastSpawn>spawnGap){lastSpawn=gameClock;spawnEnemy();}
+ if(save.level%10===0&&!boss&&kills>=Math.floor(levelGoal/2))spawnBoss();
+ bullets.forEach(b=>{b.y+=(b.vy||0)*f;b.x+=(b.vx||0)*f;});
+ bullets=bullets.filter(b=>b.y>-30&&b.y<H+30&&b.x>-30&&b.x<W+30);
+ enemies.forEach(e=>{e.y+=e.speed*f;e.shot-=f;if(e.shot<0){e.shot=150+Math.random()*100;bullets.push({x:e.x,y:e.y+12,vy:3+save.level*.012,damage:8,r:4,enemy:true});}if(e.y>H+30){e.y=-40;e.x=Math.random()*W;}});
+ if(boss){boss.x+=boss.dir*1.8*f;if(boss.x>W-85||boss.x<85)boss.dir*=-1;bossShoot();}
+ bullets.forEach(b=>{
+  if(b.enemy)return;
+  enemies.forEach(e=>{if(e.hp>0&&Math.hypot(b.x-e.x,b.y-e.y)<e.r+5){e.hp-=b.damage;b.y=-100;if(e.hp<=0){kills++;score+=10+save.level;levelCoins+=5+Math.floor(save.level/4);burst(e.x,e.y,e.color);if(Math.random()<.12)powerups.push({x:e.x,y:e.y,vy:2});}}});
+  if(boss&&Math.hypot(b.x-boss.x,b.y-boss.y)<65){boss.hp-=b.damage;b.y=-100;if(boss.hp<=0){score+=500+save.level*20;levelCoins+=100+save.level*3;burst(boss.x,boss.y,"#ff3478");boss=null;kills=levelGoal;toast("BOSS DEFEATED!");}}
+ });
+ enemies=enemies.filter(e=>e.hp>0);
+ if(player.inv<=0){bullets.forEach(b=>{if(b.enemy&&Math.hypot(b.x-player.x,b.y-player.y)<player.r+5){player.hp-=b.damage;b.y=H+100;player.inv=30;shake=8;}});enemies.forEach(e=>{if(Math.hypot(e.x-player.x,e.y-player.y)<e.r+player.r){player.hp-=18;e.hp=0;player.inv=35;shake=8;burst(e.x,e.y,e.color);}});}
+ powerups.forEach(p=>{p.y+=p.vy*f;if(Math.hypot(p.x-player.x,p.y-player.y)<25){save.coins+=10;levelCoins+=10;p.y=H+100;}});
+ powerups=powerups.filter(p=>p.y<H+20);particles.forEach(p=>{p.x+=p.vx*f;p.y+=p.vy*f;p.life-=f;});particles=particles.filter(p=>p.life>0);
+ if(player.hp<=0){endGame(false);return;}
+ if(!boss&&kills>=levelGoal){endGame(true);return;}
+ gameClock+=dt;updateHud();
+}
+function draw(dt=16){ctx.save();if(shake>0){ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);shake*=.85;}drawBackground(dt);
+ bullets.forEach(b=>{ctx.fillStyle=b.enemy?"#ff386d":"#67f5ff";ctx.shadowBlur=12;ctx.shadowColor=ctx.fillStyle;ctx.beginPath();ctx.arc(b.x,b.y,b.r,0,Math.PI*2);ctx.fill();});
+ enemies.forEach(drawEnemy);drawBoss();
+ powerups.forEach(p=>{ctx.fillStyle="#ffd34e";ctx.shadowBlur=12;ctx.shadowColor="#ffbf00";ctx.beginPath();ctx.arc(p.x,p.y,9,0,Math.PI*2);ctx.fill();ctx.fillStyle="#111";ctx.font="bold 11px Arial";ctx.textAlign="center";ctx.fillText("$",p.x,p.y+4);});
+ particles.forEach(p=>{ctx.globalAlpha=Math.max(0,p.life/35);ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();});ctx.globalAlpha=1;
+ if(player&&(player.inv<=0||Math.floor(gameClock/100)%2===0))drawShip(player.x,player.y,save.color);ctx.restore();}
+
+function endGame(won){
+ mode="result";setGameUI(false);
+ if(won){
+  save.coins+=levelCoins;save.highScore=Math.max(save.highScore,score);
+  if(save.level<200)save.level++;persist();
+  showScreen(`<h1>LEVEL COMPLETE!</h1><h2>🎉 YOU WIN</h2><p>Score: ${score}</p><p>Coins earned: 🪙 ${levelCoins}</p><p>Next Level: ${save.level}</p>
+  <button class="primary" onclick="bonusLevelDemo()">🎬 WATCH AD · BONUS LEVEL</button>
+  <button onclick="continueAfterWin()">NEXT LEVEL</button><button onclick="mainMenu()">MAIN MENU</button>
+  <p class="small">Bonus Ad is currently a demo. Real ad will be connected with AdMob.</p>`);
+ }else{
+  save.highScore=Math.max(save.highScore,score);persist();
+  showScreen(`<h1>GAME OVER</h1><p>Level ${save.level}</p><p>Score: ${score}</p>
+  <button class="primary" ${reviveUsed?"disabled":""} onclick="reviveDemo()">❤️ WATCH AD · EXTRA LIFE</button>
+  <button onclick="startGame()">RETRY LEVEL</button><button onclick="mainMenu()">MAIN MENU</button>
+  <p class="small">Extra Life Ad is currently a demo. Real ad will be connected with AdMob.</p>`);
+ }
+}
+
+/* DEMO REWARDS ONLY — replace with real AdMob reward callbacks in Android app. */
+function bonusLevelDemo(){
+ toast("Demo reward: no real ad played.");
+ save.coins+=100;
+ if(save.level<200)save.level++;
+ persist();
+ showScreen(`<h2>🎁 BONUS REWARD!</h2><p>You received 100 bonus coins!</p><p>Bonus Level unlocked: ${save.level}</p><button class="primary" onclick="startGame()">PLAY BONUS LEVEL</button><button onclick="mainMenu()">MAIN MENU</button>`);
+}
+function reviveDemo(){
+ if(reviveUsed)return;
+ reviveUsed=true;toast("Demo reward: no real ad played.");
+ startGame(true);player.hp=Math.max(50,player.maxHp*.5);player.inv=180;updateHud();
+}
+function watchCoinsAdDemo(){
+ toast("Demo reward: no real ad played.");
+ save.coins+=100;persist();mainMenu();
+}
+
+mainMenu();
+</script>
+</body>
+</html>
